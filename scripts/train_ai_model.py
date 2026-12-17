@@ -587,7 +587,7 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
     # Hagezi Multi Light (strong mobile ad SDK & OS telemetry coverage)
     print(f"[*] Downloading mobile ad & telemetry list (Hagezi Light)...")
     try:
-        hz_url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt"
+        hz_url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt"
         req = urllib.request.Request(hz_url, headers={"User-Agent": "BlockAds-AI-Trainer/1.0"})
         with urllib.request.urlopen(req, timeout=35) as resp:
             for line in resp.read().decode("utf-8", errors="ignore").splitlines():
@@ -601,12 +601,12 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
     # Threat Intelligence Feed 1: URLhaus Malware & C2 domains
     print(f"[*] Downloading Malware & C2 domains (URLhaus hosts)...")
     try:
-        uh_url = "https://urlhaus.abuse.ch/downloads/hostfile/"
+        uh_url = "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt"
         req = urllib.request.Request(uh_url, headers={"User-Agent": "BlockAds-AI-Trainer/1.0"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             for line in resp.read().decode("utf-8", errors="ignore").splitlines():
                 line = line.strip()
-                if line.startswith("127.0.0.1 "):
+                if line.startswith(("0.0.0.0 ", "127.0.0.1 ")) and not line.startswith("0.0.0.0 0.0.0.0"):
                     parts = line.split()
                     if len(parts) >= 2 and "." in parts[1]:
                         known_ads_and_threats.add(parts[1].lower())
@@ -702,11 +702,13 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
                     if len(parts) >= 2:
                         d = parts[1].strip().lower()
                         tokens = [t for t in re.split(r"[-._0-9]+", d) if t]
-                        _, sld, _ = split_domain_parts(d)
+                        sub, sld, _ = split_domain_parts(d)
+                        sub_tokens = [t for p in sub for t in re.split(r"[-_0-9]+", p) if t] if sub else []
+                        has_sub_ad_tok = any(t in SUB_AD_TOKENS for t in sub_tokens)
                         norm_d, is_spoof = decode_punycode_and_homoglyphs(d)
                         _, norm_sld, _ = split_domain_parts(norm_d)
                         is_typo = (check_typosquatting(sld) > 0.0 or check_typosquatting(norm_sld) > 0.0 or is_spoof > 0.0)
-                        if "." in d and len(d) > 3 and d not in known_ads_and_threats and not is_typo and not any(match_ad_roots(t) for t in tokens) and d not in ("localhost", "local"):
+                        if "." in d and len(d) > 3 and d not in known_ads_and_threats and not is_typo and not has_sub_ad_tok and not any(match_ad_roots(t) for t in tokens) and d not in ("localhost", "local"):
                             cisco_domains.append(d)
                             if len(cisco_domains) >= max_samples * 2:
                                 break

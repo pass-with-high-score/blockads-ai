@@ -1,9 +1,9 @@
 {
   "model_type": "HistGradientBoostingClassifier",
   "version": "v5_mobile_ads_and_threats",
-  "accuracy": 0.8147,
+  "accuracy": 0.8203,
   "decision_threshold": 0.7,
-  "trained_samples": 119956,
+  "trained_samples": 119954,
   "feature_names": [
     "length",
     "hyphens",
@@ -43,6 +43,7 @@
     "analytic",
     "appcenter",
     "applovin",
+    "applvn",
     "appmeasurement",
     "appnexus",
     "appsflyer",
@@ -164,6 +165,39 @@
     "adventure",
     "advice",
     "advocate"
+  ],
+  "benign_ads_suffixes": [
+    "loads",
+    "roads",
+    "heads",
+    "reads",
+    "leads",
+    "steads",
+    "lads",
+    "mads",
+    "uads",
+    "iads",
+    "nads"
+  ],
+  "benign_ads_words": [
+    "ballads",
+    "breads",
+    "broads",
+    "dreads",
+    "dryads",
+    "farads",
+    "gonads",
+    "kneads",
+    "monads",
+    "myriads",
+    "nomads",
+    "pleads",
+    "salads",
+    "spreads",
+    "squads",
+    "threads",
+    "treads",
+    "triads"
   ],
   "brand_names": [
     "agribank",
@@ -301,5 +335,5 @@
     ".xyz",
     ".zip"
   ],
-  "created_at": "2026-12-17 13:46:14Z"
+  "created_at": "2026-12-17 15:01:58Z"
 }

@@ -57,8 +57,8 @@ AD_ROOTS = [
     "popunder", "popup", "affiliat", "adzerk", "outbrain", "taboola", "criteo",
     "adjust", "appsflyer", "kochava", "singular", "clevertap", "mixpanel",
     "hotjar", "amplitude", "scorecardresearch", "moatads",
-    # Mobile Ad SDKs & Mediation networks (v5)
-    "applovin", "pangle", "tiktokpangle", "pglstatp", "mintegral", "mtgglobals",
+    # Mobile Ad SDKs & Mediation networks (v5/v8)
+    "applovin", "applvn", "pangle", "tiktokpangle", "pglstatp", "mintegral", "mtgglobals",
     "rayjump", "unityads", "moloco", "vungle", "inmobi", "ironsource",
     "inneractive", "adcolony", "chartboost", "tapjoy", "startapp", "fyber",
     "liftoff", "bidmachine", "pubmatic", "openx", "rubicon", "appnexus",
@@ -257,6 +257,17 @@ BENIGN_AD_WORDS = {
     "adjacent", "adjuster", "adequate", "admire", "advocate"
 }
 
+BENIGN_ADS_SUFFIXES = (
+    "loads", "roads", "heads", "reads", "leads", "steads",
+    "lads", "mads", "uads", "iads", "nads",
+)
+
+BENIGN_ADS_WORDS = {
+    "broads", "dryads", "farads", "kneads", "monads", "gonads",
+    "nomads", "salads", "ballads", "squads", "triads", "myriads",
+    "threads", "spreads", "treads", "breads", "dreads", "pleads",
+}
+
 def match_ad_roots(token: str, is_subdomain: bool = False) -> int:
     if not token:
         return 0
@@ -267,6 +278,10 @@ def match_ad_roots(token: str, is_subdomain: bool = False) -> int:
     # Match ad* or ads* prefixes (e.g. admaxium, adscore, adnext, adspsp, aditude)
     if token.startswith(("ad", "ads")) and len(token) > 2:
         if token not in BENIGN_AD_WORDS and not any(token.startswith(b) for b in BENIGN_AD_WORDS):
+            return 1
+    # Match *ads suffixes (e.g. sonicsads, maxesads, samsungads, tiktokads, partnerads)
+    if token.endswith("ads") and len(token) >= 6:
+        if token not in BENIGN_ADS_WORDS and not token.endswith(BENIGN_ADS_SUFFIXES):
             return 1
     for r in AD_ROOTS:
         if r in token:
@@ -869,6 +884,8 @@ def main():
         "ad_roots": sorted(AD_ROOTS),
         "sub_ad_tokens": sorted(list(SUB_AD_TOKENS)),
         "benign_ad_words": sorted(list(BENIGN_AD_WORDS)),
+        "benign_ads_suffixes": list(BENIGN_ADS_SUFFIXES),
+        "benign_ads_words": sorted(list(BENIGN_ADS_WORDS)),
         "brand_names": sorted(list(BRAND_NAMES)),
         "phishing_keywords": sorted(list(PHISHING_KEYWORDS)),
         "benign_sub_prefixes": sorted(list(BENIGN_SUB_PREFIXES)),

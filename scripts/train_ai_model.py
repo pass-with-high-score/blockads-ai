@@ -51,12 +51,31 @@ BENIGN_SUB_PREFIXES = {
 }
 
 AD_ROOTS = [
+    # Core Ad / Tracker / Analytics roots
     "adservice", "adserver", "pagead", "doubleclick", "syndicat", "telemetry",
     "adnxs", "pixel", "pxl", "track", "trck", "analytic", "metric", "banner",
     "popunder", "popup", "affiliat", "adzerk", "outbrain", "taboola", "criteo",
     "adjust", "appsflyer", "kochava", "singular", "clevertap", "mixpanel",
-    "hotjar", "amplitude", "scorecardresearch", "moatads"
+    "hotjar", "amplitude", "scorecardresearch", "moatads",
+    # Mobile Ad SDKs & Mediation networks (v5)
+    "applovin", "pangle", "tiktokpangle", "pglstatp", "mintegral", "mtgglobals",
+    "rayjump", "unityads", "moloco", "vungle", "inmobi", "ironsource",
+    "inneractive", "adcolony", "chartboost", "tapjoy", "startapp", "fyber",
+    "liftoff", "bidmachine", "pubmatic", "openx", "rubicon", "appnexus",
+    "bidswitch", "smartadserver", "smaato", "admob", "mopub", "mediation",
+    "mediate", "fundingchoices",
+    # Mobile Telemetry / Attribution / Crash-Analytics (v5)
+    "appcenter", "crashlytics", "firebaselogging", "appmeasurement",
+    "flurry", "tenjin", "bugsnag", "fullstory", "quantserve", "chartbeat",
 ]
+
+# Subdomain-only exact ad/telemetry tokens (never matched on SLD to avoid FPs)
+SUB_AD_TOKENS = {
+    "ad", "ads", "adn", "adq", "adx", "dsp", "ssp", "rtb", "trk", "trck",
+    "pxl", "hb", "events", "event", "logging", "observe", "aria", "sdkapi",
+    "sdkopmetrics", "beacon", "telemetry", "metrics", "analytics",
+    "mediation", "mediate", "mtg",
+}
 
 # High-Risk & Most Abused TLDs (Spamhaus Top 10 + Global Abuse Feeds)
 SPAMHAUS_TOP_ABUSED_TLDS = {
@@ -106,22 +125,37 @@ CRYPTO_KEYWORDS = {
     "webminer", "monero", "minexmr", "nanopool", "stratum"
 }
 
-HOMOGLYPH_MAP = {
+# Official brand-owned infrastructure SLDs (never treat as brand combosquatting)
+OFFICIAL_BRAND_SLDS = {
+    "google", "googleapis", "googleusercontent", "googlevideo", "googlemail",
+    "googlesource", "gstatic", "apple", "icloud", "mzstatic", "paypal",
+    "microsoft", "microsoftonline", "microsoftpersonalcontent", "live", "azure",
+    "facebook", "fbcdn", "instagram", "whatsapp", "amazon", "amazonaws",
+    "cloudfront", "netflix", "nflxvideo", "twitter", "twimg", "telegram",
+    "binance", "coinbase", "vietcombank", "techcombank", "mbbank", "vpbank",
+    "bidv", "agribank", "shopee", "shopeemobile", "lazada", "tiki", "tikicdn",
+    "zalo", "zalocdn", "metamask",
+}
+
+CYRILLIC_HOMOGLYPHS = {
     "а": "a", "с": "c", "е": "e", "о": "o", "р": "p", "х": "x", "у": "y",
     "і": "i", "ј": "j", "ѕ": "s", "ԁ": "d", "ԛ": "q", "ԝ": "w",
-    "0": "o", "1": "l", "3": "e", "4": "a", "5": "s"
+}
+
+LEET_MAP = {
+    "0": "o", "1": "l", "3": "e", "4": "a", "5": "s",
 }
 
 def decode_punycode_and_homoglyphs(domain: str) -> tuple[str, float]:
     """
     Decodes Punycode (xn--) and normalizes Cyrillic/lookalike characters.
-    Returns (normalized_domain, is_spoof_flag).
+    Leetspeak digits only flag spoofing when mutating an SLD into a brand name
+    (avoiding FPs on s3.amazon.com, lh3.googleusercontent.com, rr1---.googlevideo.com).
     """
     domain = domain.lower().strip()
     is_spoofed = 0.0
     decoded = domain
-    
-    # 1. Punycode decoding
+
     if "xn--" in domain:
         is_spoofed = 1.0
         try:
@@ -139,21 +173,29 @@ def decode_punycode_and_homoglyphs(domain: str) -> tuple[str, float]:
             decoded = ".".join(decoded_parts)
         except Exception:
             pass
-            
-    # 2. Lookalike / Homoglyph mapping
+
     chars = []
-    has_lookalike = False
+    has_cyrillic = False
     for ch in decoded:
-        if ch in HOMOGLYPH_MAP:
-            has_lookalike = True
-            chars.append(HOMOGLYPH_MAP[ch])
+        if ch in CYRILLIC_HOMOGLYPHS:
+            has_cyrillic = True
+            chars.append(CYRILLIC_HOMOGLYPHS[ch])
         else:
             chars.append(ch)
-            
-    if has_lookalike and ("xn--" in domain or any(b in "".join(chars) for b in BRAND_NAMES)):
+    norm_no_leet = "".join(chars)
+
+    if has_cyrillic and ("xn--" in domain or any(b in norm_no_leet for b in BRAND_NAMES)):
         is_spoofed = 1.0
-        
-    return "".join(chars), is_spoofed
+
+    # Check leetspeak ONLY on the SLD label
+    _, sld, _ = split_domain_parts(norm_no_leet)
+    if sld not in OFFICIAL_BRAND_SLDS:
+        sld_leet = "".join(LEET_MAP.get(ch, ch) for ch in sld)
+        if sld_leet != sld and any(b in sld_leet for b in BRAND_NAMES):
+            is_spoofed = 1.0
+            norm_no_leet = norm_no_leet.replace(sld, sld_leet, 1)
+
+    return norm_no_leet, is_spoofed
 
 def levenshtein_distance(s1: str, s2: str) -> int:
     """Calculates edit distance between two strings."""
@@ -213,10 +255,12 @@ BENIGN_AD_WORDS = {
     "adjacent", "adjuster", "adequate", "admire", "advocate"
 }
 
-def match_ad_roots(token: str) -> int:
+def match_ad_roots(token: str, is_subdomain: bool = False) -> int:
     if not token:
         return 0
     if token in ("ad", "ads"):
+        return 1
+    if is_subdomain and token in SUB_AD_TOKENS:
         return 1
     # Match ad* or ads* prefixes (e.g. admaxium, adscore, adnext, adspsp, aditude)
     if token.startswith(("ad", "ads")) and len(token) > 2:
@@ -256,18 +300,23 @@ def extract_features(domain: str) -> list[float]:
     sub_tokens = [t for sub in subdomains for t in re.split(r"[-._0-9]+", sub) if t]
     sld_tokens = [t for t in re.split(r"[-._0-9]+", sld) if t]
     
-    # Ad & Tracker hits
-    ad_hits = sum(match_ad_roots(t) for t in tokens)
-    sub_ad_hits = sum(match_ad_roots(t) for t in sub_tokens)
-    sld_ad_hits = sum(match_ad_roots(t) for t in sld_tokens)
+    # Ad & Tracker hits (check hyphen-collapsed SLD too for inner-active / app-measurement)
+    sld_collapsed = sld.replace("-", "")
+    sub_ad_hits = sum(match_ad_roots(t, is_subdomain=True) for t in sub_tokens)
+    sld_ad_hits = sum(match_ad_roots(t, is_subdomain=False) for t in sld_tokens)
+    if sld_ad_hits == 0 and sld_collapsed != sld:
+        sld_ad_hits = match_ad_roots(sld_collapsed, is_subdomain=False)
+    ad_hits = sub_ad_hits + sld_ad_hits
     
     has_sub_ad = 1.0 if sub_ad_hits > 0 else 0.0
     has_sld_ad = 1.0 if sld_ad_hits > 0 else 0.0
     has_ad_token = 1.0 if ad_hits > 0 else 0.0
     
     sub_benign_hits = sum(1 for s in subdomains if s in BENIGN_SUB_PREFIXES or any(t in BENIGN_SUB_PREFIXES for t in re.split(r"[-._0-9]+", s)))
-    is_safe_service = 1.0 if sub_benign_hits > 0 else 0.0
-    ad_intent_delta = float(ad_hits - sub_benign_hits)
+    # Do not let generic prefixes (api, cdn, img) cancel out a known ad-network SLD
+    effective_benign = 0 if sld_ad_hits > 0 else sub_benign_hits
+    is_safe_service = 1.0 if effective_benign > 0 else 0.0
+    ad_intent_delta = float(ad_hits - effective_benign)
     
     is_suspicious_tld = 1.0 if any(domain.endswith(t) for t in SUSPICIOUS_TLDS) else 0.0
     vowels = sum(c in "aeiou" for c in domain)
@@ -275,18 +324,19 @@ def extract_features(domain: str) -> list[float]:
     
     # 3. Phishing / Typosquatting / Combosquatting Features
     has_brand_combo = 0.0
-    # A. Check Typosquatting (Levenshtein distance <= 1-2 on high-profile brands: e.g. payypal, gooogle)
-    if check_typosquatting(sld) > 0.0 or check_typosquatting(norm_sld) > 0.0:
-        has_brand_combo = 1.0
-    else:
-        # B. Check Combosquatting & Homoglyphs
-        for b in BRAND_NAMES:
-            if b in domain and sld != b:
-                has_brand_combo = 1.0
-                break
-            if b in norm_domain and (sld != b or is_idn_spoof > 0.0):
-                has_brand_combo = 1.0
-                break
+    if sld not in OFFICIAL_BRAND_SLDS:
+        # A. Check Typosquatting (Levenshtein distance <= 1-2 on high-profile brands: e.g. payypal, gooogle)
+        if check_typosquatting(sld) > 0.0 or check_typosquatting(norm_sld) > 0.0:
+            has_brand_combo = 1.0
+        else:
+            # B. Check Combosquatting & Homoglyphs
+            for b in BRAND_NAMES:
+                if b in domain and sld != b:
+                    has_brand_combo = 1.0
+                    break
+                if b in norm_domain and (sld != b or is_idn_spoof > 0.0):
+                    has_brand_combo = 1.0
+                    break
             
     phish_hits = sum(1 for t in tokens if t in PHISHING_KEYWORDS) + sum(1 for t in norm_tokens if t in PHISHING_KEYWORDS)
     sub_phish_hits = sum(1 for t in sub_tokens if t in PHISHING_KEYWORDS)
@@ -533,6 +583,20 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         print(f"    ✓ Cumulative ad/trackers (StevenBlack + EasyPrivacy): {len(known_ads_and_threats):,}")
     except Exception as e:
         print(f"    [!] EasyPrivacy download notice: {e}")
+
+    # Hagezi Multi Light (strong mobile ad SDK & OS telemetry coverage)
+    print(f"[*] Downloading mobile ad & telemetry list (Hagezi Light)...")
+    try:
+        hz_url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt"
+        req = urllib.request.Request(hz_url, headers={"User-Agent": "BlockAds-AI-Trainer/1.0"})
+        with urllib.request.urlopen(req, timeout=35) as resp:
+            for line in resp.read().decode("utf-8", errors="ignore").splitlines():
+                line = line.strip().lower()
+                if line and not line.startswith("#") and "." in line and " " not in line:
+                    known_ads_and_threats.add(line)
+        print(f"    ✓ Cumulative ad/trackers (+ Hagezi Light): {len(known_ads_and_threats):,}")
+    except Exception as e:
+        print(f"    [!] Hagezi Light download notice: {e}")
 
     # Threat Intelligence Feed 1: URLhaus Malware & C2 domains
     print(f"[*] Downloading Malware & C2 domains (URLhaus hosts)...")
@@ -793,12 +857,13 @@ def main():
     # Export model metadata & config
     export_info = {
         "model_type": "HistGradientBoostingClassifier",
-        "version": "v5_threat_intel_multi_vector",
+        "version": "v5_mobile_ads_and_threats",
         "accuracy": round(acc, 4),
-        "decision_threshold": 0.65,
+        "decision_threshold": 0.70,
         "trained_samples": len(domains),
         "feature_names": FEATURE_NAMES,
         "ad_roots": sorted(AD_ROOTS),
+        "sub_ad_tokens": sorted(list(SUB_AD_TOKENS)),
         "brand_names": sorted(list(BRAND_NAMES)),
         "phishing_keywords": sorted(list(PHISHING_KEYWORDS)),
         "benign_sub_prefixes": sorted(list(BENIGN_SUB_PREFIXES)),

@@ -64,15 +64,17 @@ AD_ROOTS = [
     "liftoff", "bidmachine", "pubmatic", "openx", "rubicon", "appnexus",
     "bidswitch", "smartadserver", "smaato", "admob", "mopub", "mediation",
     "mediate", "fundingchoices",
-    # Mobile Telemetry / Attribution / Crash-Analytics (v5)
+    # Mobile Telemetry / Attribution / Crash-Analytics (v5/v6)
     "appcenter", "crashlytics", "firebaselogging", "appmeasurement",
     "flurry", "tenjin", "bugsnag", "fullstory", "quantserve", "chartbeat",
+    "samsungads", "partnerads", "iadsdk", "offerwall", "metrika",
+    "mistat", "logservice", "logser", "logbak",
 ]
 
 # Subdomain-only exact ad/telemetry tokens (never matched on SLD to avoid FPs)
 SUB_AD_TOKENS = {
     "ad", "ads", "adn", "adq", "adx", "dsp", "ssp", "rtb", "trk", "trck",
-    "pxl", "hb", "events", "event", "logging", "observe", "aria", "sdkapi",
+    "pxl", "hb", "events", "event", "log", "logging", "observe", "aria", "sdkapi",
     "sdkopmetrics", "beacon", "telemetry", "metrics", "analytics",
     "mediation", "mediate", "mtg",
 }
@@ -250,7 +252,7 @@ def split_domain_parts(domain: str) -> tuple[list[str], str, str]:
     return subdomains, sld, tld
 
 BENIGN_AD_WORDS = {
-    "admin", "address", "adult", "advice", "adventure", "admission",
+    "adblock", "adguard", "admin", "address", "adult", "advice", "adventure", "admission",
     "advance", "adopt", "admit", "adobe", "add", "addition", "adapt",
     "adjacent", "adjuster", "adequate", "admire", "advocate"
 }
@@ -866,6 +868,7 @@ def main():
         "feature_names": FEATURE_NAMES,
         "ad_roots": sorted(AD_ROOTS),
         "sub_ad_tokens": sorted(list(SUB_AD_TOKENS)),
+        "benign_ad_words": sorted(list(BENIGN_AD_WORDS)),
         "brand_names": sorted(list(BRAND_NAMES)),
         "phishing_keywords": sorted(list(PHISHING_KEYWORDS)),
         "benign_sub_prefixes": sorted(list(BENIGN_SUB_PREFIXES)),

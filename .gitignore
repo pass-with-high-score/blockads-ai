@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+*.onnx
+*.joblib
+*.bin
+*.zip
+.DS_Store

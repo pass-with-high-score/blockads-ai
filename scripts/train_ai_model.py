@@ -58,7 +58,7 @@ BENIGN_SUB_PREFIXES = {
 
 AD_ROOTS = [
     # Core Ad / Tracker / Analytics roots
-    "adservice", "adserver", "pagead", "doubleclick", "syndicat", "telemetry",
+    "adservice", "adserver", "pagead", "doubleclick", "syndication", "telemetry",
     "adnxs", "pxl", "tracking", "trck", "analytic", "metric", "banner",
     "popunder", "popup", "affiliat", "adzerk", "outbrain", "taboola", "criteo",
     "adjust", "appsflyer", "kochava", "singular", "clevertap", "mixpanel",
@@ -139,11 +139,11 @@ CRYPTO_KEYWORDS = {
 # Official brand-owned infrastructure SLDs (never treat as brand combosquatting)
 OFFICIAL_BRAND_SLDS = {
     "google", "googleapis", "googleusercontent", "googlevideo", "googlemail",
-    "googlesource", "gstatic", "apple", "icloud", "mzstatic", "paypal",
+    "googlesource", "gstatic", "apple", "icloud", "mzstatic", "paypal", "paypalobjects",
     "microsoft", "microsoftonline", "microsoftpersonalcontent", "live", "azure",
     "facebook", "fbcdn", "instagram", "whatsapp", "amazon", "amazonaws",
     "cloudfront", "netflix", "nflxvideo", "twitter", "twimg", "telegram",
-    "binance", "coinbase", "vietcombank", "techcombank", "mbbank", "vpbank",
+    "binance", "trbinance", "coinbase", "vietcombank", "techcombank", "mbbank", "vpbank",
     "bidv", "agribank", "shopee", "shopeemobile", "lazada", "tiki", "tikicdn",
     "zalo", "zalocdn", "metamask",
 }
@@ -231,6 +231,10 @@ def check_typosquatting(sld: str) -> float:
     for b in BRAND_NAMES:
         if sld == b:
             return 0.0  # Exact authentic brand
+        # Avoid flagging unrelated short <1-2 letters>bank names (bbank, vbank, vrbank, mmbank)
+        # as typosquats of mbbank / vpbank / agribank.
+        if b.endswith("bank") and sld.endswith("bank") and len(b) <= 6:
+            continue
         max_dist = 2 if len(b) >= 9 else 1
         dist = levenshtein_distance(sld, b)
         if 1 <= dist <= max_dist:
@@ -261,8 +265,8 @@ def split_domain_parts(domain: str) -> tuple[list[str], str, str]:
     return subdomains, sld, tld
 
 BENIGN_AD_WORDS = {
-    "adaway", "adblock", "adclear", "adelaide", "adelfi", "adfree", "adguard",
-    "adrules", "adskip", "adtidy", "advcash", "adyen",
+    "adaway", "adblock", "adcb", "adclear", "adelaide", "adelfi", "adfree", "adguard",
+    "adrules", "adskip", "adtidy", "advanzia", "advcash", "adyen",
     "admin", "address", "adult", "advice", "adventure", "admission",
     "advance", "adopt", "admit", "adobe", "add", "addition", "adapt",
     "adjacent", "adjuster", "adequate", "admire", "advocate"
@@ -415,7 +419,8 @@ FEATURE_NAMES = [
     "sub_benign_hits", "is_safe_service", "ad_intent_delta",
     "sld_length", "is_suspicious_tld", "vowel_ratio",
     "is_idn_punycode", "has_brand_combo", "phish_hits", "sub_phish_hits",
-    "is_free_hosting", "is_ddns_tunnel", "has_crypto", "sld_entropy"
+    "is_free_hosting", "is_ddns_tunnel", "has_crypto", "sld_entropy",
+    "char_ngram_prob"
 ]
 
 def fetch_ads_from_database(db_url: str, max_samples: int = 25000) -> list[str]:
@@ -717,8 +722,11 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         print(f"    [!] Tranco fetch notice: {e}")
 
     # 3. Fetch Cisco Umbrella Top 1M (Enterprise Traffic & Subdomains) with strict Decontamination
+    # Cap subdomains per apex (max 8) so cloud giants (googleapis.com, amazonaws.com) don't drown Char N-gram weights.
     print(f"[*] Downloading real enterprise DNS traffic from Cisco Umbrella Top 1M...")
     cisco_domains = []
+    apex_counts = Counter()
+    MAX_SUBS_PER_APEX = 8
     try:
         cisco_url = "http://s3-us-west-1.amazonaws.com/umbrella-static/top-1m.csv.zip"
         req = urllib.request.Request(cisco_url, headers={"User-Agent": "BlockAds-AI-Trainer/1.0"})
@@ -730,17 +738,21 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
                     if len(parts) >= 2:
                         d = parts[1].strip().lower()
                         tokens = [t for t in re.split(r"[-._0-9]+", d) if t]
-                        sub, sld, _ = split_domain_parts(d)
+                        sub, sld, tld_part = split_domain_parts(d)
+                        apex_key = f"{sld}.{tld_part}"
+                        if apex_counts[apex_key] >= MAX_SUBS_PER_APEX:
+                            continue
                         sub_tokens = [t for p in sub for t in re.split(r"[-_0-9]+", p) if t] if sub else []
                         has_sub_ad_tok = any(t in SUB_AD_TOKENS for t in sub_tokens)
                         norm_d, is_spoof = decode_punycode_and_homoglyphs(d)
                         _, norm_sld, _ = split_domain_parts(norm_d)
                         is_typo = (check_typosquatting(sld) > 0.0 or check_typosquatting(norm_sld) > 0.0 or is_spoof > 0.0)
                         if "." in d and len(d) > 3 and d not in known_ads_and_threats and not is_typo and not has_sub_ad_tok and not any(match_ad_roots(t) for t in tokens) and d not in ("localhost", "local"):
+                            apex_counts[apex_key] += 1
                             cisco_domains.append(d)
                             if len(cisco_domains) >= max_samples * 2:
                                 break
-        print(f"    ✓ Loaded {len(cisco_domains):,} decontaminated service/subdomains from Cisco Umbrella.")
+        print(f"    ✓ Loaded {len(cisco_domains):,} decontaminated service/subdomains from Cisco Umbrella (max {MAX_SUBS_PER_APEX}/apex).")
     except Exception as e:
         print(f"    [!] Cisco Umbrella fetch notice: {e}")
 
@@ -780,11 +792,27 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         "board", "issues", "pulls", "commits", "branches", "tags",
         "tracker", "announce", "peers", "seed", "relay", "bridge", "tunnel",
         "ime", "grs", "mirrors", "msch", "smvconf", "dl",
+        "adblock", "adguard", "adrules", "adaway", "ublock", "ublockorigin",
     ]
     regional_second_level = ["nr", "sg", "us", "eu", "ap", "in", "jp", "edge", "prod", "v1", "v2", "f"]
     synth_benign_subs = []
     if tranco_domains:
         rng_b = random.Random(1337)
+        # Dedicated balanced examples for universal privacy/adblock tool prefixes so Stage 1 Char N-gram
+        # does not get poisoned by anti-adblock/fake-adblock domains in public blocklists.
+        privacy_tool_subs = ["adblock", "adguard", "adrules", "adaway", "ublock", "ublockorigin"]
+        for _ in range(600):
+            apex = rng_b.choice(tranco_domains)
+            sub1 = rng_b.choice(privacy_tool_subs)
+            cand = f"{sub1}.{apex}"
+            if cand not in known_ads_and_threats:
+                synth_benign_subs.append(cand)
+        for _ in range(150):
+            sub1 = rng_b.choice(privacy_tool_subs)
+            fhd = rng_b.choice(FREE_HOSTING_SUFFIXES)
+            cand = f"{sub1}.{fhd}"
+            if cand not in known_ads_and_threats:
+                synth_benign_subs.append(cand)
         synth_benign_target = int(max_samples * 0.16)
         for _ in range(synth_benign_target):
             apex = rng_b.choice(tranco_domains)
@@ -909,18 +937,28 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
     # Ensure strong guaranteed representation of zero-day threats, homoglyphs, and typosquatting
     synth_count = max(10000, int(max_samples * 0.15))
     synthetic_threats = generate_synthetic_threats(synth_count)
-    # Dedup and mix guaranteed synthetic threats with threat feeds
-    raw_ads_threats = list(known_ads_and_threats)
+    # Dedup and mix guaranteed synthetic threats + essential mobile ad SDK anchors with threat feeds
+    essential_mobile_threats = [
+        "app-measurement.com", "pagead2.googlesyndication.com", "googleads.g.doubleclick.net",
+        "firebaselogging.googleapis.com", "crashlyticsreports-pa.googleapis.com",
+        "firebase-settings.crashlytics.com", "www.google-analytics.com",
+        "mads.amazon-adsystem.com", "api.mshop.bdtelemetry.amazon",
+        "rt.applvn.com", "ms.applvn.com", "ads.applovin.com", "api.adsgram.ai",
+        "app.adjust.com", "cdn-settings.appsflyersdk.com", "events.op.hicloud.com",
+        "metrics1.data.hicloud.com", "metrics1-drcn.dt.dbankcloud.cn",
+        "events-drcn.op.dbankcloud.cn", "ads5-normal-lf.zijieapi.com", "log.zijieapi.com",
+    ]
+    raw_ads_threats = list(known_ads_and_threats - set(essential_mobile_threats))
     random.seed(42)
     random.shuffle(raw_ads_threats)
-    remaining_needed = max_samples - len(synthetic_threats)
-    ad_threat_domains = synthetic_threats + raw_ads_threats[:remaining_needed]
+    remaining_needed = max_samples - len(synthetic_threats) - len(essential_mobile_threats)
+    ad_threat_domains = synthetic_threats + essential_mobile_threats + raw_ads_threats[:remaining_needed]
     random.shuffle(ad_threat_domains)
     ad_threat_domains = ad_threat_domains[:max_samples]
 
     print(f"    ✓ Final balanced benign dataset: {len(benign_domains):,} domains (zero contamination).")
     print(f"    ✓ Final balanced threat dataset: {len(ad_threat_domains):,} domains (Ads, Phishing, DGA, Malware, Homoglyphs, Typosquats).")
-    return benign_domains, ad_threat_domains
+    return benign_domains, ad_threat_domains, set(synthetic_threats)
 
 def main():
     parser = argparse.ArgumentParser(description="Train BlockAds AI Domain & Threat Classifier")
@@ -932,11 +970,11 @@ def main():
     os.makedirs(args.output_dir, exist_ok=True)
     
     print("╔══════════════════════════════════════════════════════════════════╗")
-    print("║     BLOCKADS AI THREAT & DOMAIN CLASSIFIER — TRAINING (V5)       ║")
+    print("║  BLOCKADS AI HYBRID CLASSIFIER (CHAR N-GRAM + BTRE) — V12        ║")
     print("╚══════════════════════════════════════════════════════════════════╝\n")
 
     t0 = time.time()
-    benign, threats = fetch_sample_dataset(args.samples, args.db_url)
+    benign, threats, synth_threat_set = fetch_sample_dataset(args.samples, args.db_url)
     
     # Strictly purge any threat domains from benign set
     threats_set = set(threats)
@@ -948,19 +986,73 @@ def main():
 
     domains = benign + threats
     labels = [0] * len(benign) + [1] * len(threats)  # 0 = Benign, 1 = Ad/Threat
+    is_synth = np.array([0] * len(benign) + [1 if d in synth_threat_set else 0 for d in threats], dtype=np.int8)
 
-    print(f"\n[*] Extracting 24 calibrated features for {len(domains):,} total domains ({len(benign):,} Benign vs {len(threats):,} Threats)...")
-    X = np.array([extract_features(d) for d in domains])
+    print(f"\n[*] Extracting 24 structured features for {len(domains):,} total domains ({len(benign):,} Benign vs {len(threats):,} Threats)...")
+    X_24 = np.array([extract_features(d) for d in domains], dtype=np.float32)
     y = np.array(labels)
 
-    X_train, X_test, y_train, y_test, d_train, d_test = train_test_split(
-        X, y, domains, test_size=0.2, random_state=42, stratify=y
+    X_tr_24, X_te_24, y_train, y_test, d_train, d_test, synth_train, synth_test = train_test_split(
+        X_24, y, domains, is_synth, test_size=0.2, random_state=42, stratify=y
     )
 
-    print(f"    Training set:   {len(X_train):,} samples")
-    print(f"    Validation set: {len(X_test):,} samples")
+    print(f"    Training set:   {len(X_tr_24):,} samples")
+    print(f"    Validation set: {len(X_te_24):,} samples")
 
-    print("\n[*] Training Gradient Boosted Decision Forest classifier...")
+    # Stage 1: Character N-gram (FNV-1a 32-bit, 131,072 int8 buckets = 128 KB) with 5-fold OOF stacking
+    # IMPORTANT: Fit Stage 1 Char N-gram ONLY on REAL domains (synth_train == 0) so synthetic
+    # brand typosquatting (e.g. vietcombank-*.vn, twiter.com) never poisons legitimate brand/ccTLD n-grams!
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import StratifiedKFold
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    from export_char_ngram import (
+        DEFAULT_BUCKETS,
+        build_char_ngram_matrix,
+        save_cngr_v1,
+        eval_cngr_single,
+    )
+
+    print(f"\n[*] Stage 1: Training 5-fold OOF Char N-gram model on REAL domains only ({DEFAULT_BUCKETS:,} FNV-1a buckets)...")
+    t_ng = time.time()
+    X_ng_tr = build_char_ngram_matrix(d_train, DEFAULT_BUCKETS)
+    X_ng_te = build_char_ngram_matrix(d_test, DEFAULT_BUCKETS)
+
+    oof_ngram_probs = np.zeros(len(d_train), dtype=np.float32)
+    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    for fold_idx, (tr_i, va_i) in enumerate(skf.split(X_ng_tr, y_train), start=1):
+        real_tr_i = tr_i[synth_train[tr_i] == 0]
+        lr_fold = LogisticRegression(C=3.0, max_iter=300, solver="lbfgs")
+        lr_fold.fit(X_ng_tr[real_tr_i], y_train[real_tr_i])
+        # Simulate exact int8 quantization during OOF so GBDT matches on-device inference
+        w_f = lr_fold.coef_[0].astype(np.float32)
+        b_f = float(lr_fold.intercept_[0])
+        sc_f = float(np.max(np.abs(w_f))) / 127.0
+        w_fq = np.clip(np.round(w_f / sc_f), -127, 127).astype(np.int8).astype(np.float32) * sc_f
+        logits_va = X_ng_tr[va_i].dot(w_fq) + b_f
+        oof_ngram_probs[va_i] = 1.0 / (1.0 + np.exp(-np.clip(logits_va, -40.0, 40.0)))
+    real_mask_tr = (synth_train == 0)
+    print(f"    ✓ 5-fold OOF Char N-gram accuracy (real domains): {accuracy_score(y_train[real_mask_tr], oof_ngram_probs[real_mask_tr] >= 0.5)*100:.2f}% ({time.time()-t_ng:.1f}s)")
+
+    # Fit final Char N-gram on REAL training split only & export CNGR v1 (128 KB)
+    real_idx_full = np.where(real_mask_tr)[0]
+    lr_full = LogisticRegression(C=3.0, max_iter=300, solver="lbfgs")
+    lr_full.fit(X_ng_tr[real_idx_full], y_train[real_idx_full])
+    cngr_path = os.path.join(args.output_dir, "adblock_char_ngram.bin")
+    w_q, scale_q = save_cngr_v1(cngr_path, lr_full.coef_[0].astype(np.float32), float(lr_full.intercept_[0]))
+    with open(cngr_path, "rb") as f:
+        cngr_bytes = f.read()
+    w_deq = w_q.astype(np.float32) * scale_q
+    test_logits = X_ng_te.dot(w_deq) + float(lr_full.intercept_[0])
+    test_ngram_probs = (1.0 / (1.0 + np.exp(-np.clip(test_logits, -40.0, 40.0)))).astype(np.float32)
+    print(f"    ✓ Full Char N-gram (int8) Val Acc: {accuracy_score(y_test, test_ngram_probs >= 0.5)*100:.2f}%")
+
+    # Combine into 25-feature Hybrid matrix
+    X_train = np.column_stack([X_tr_24, oof_ngram_probs]).astype(np.float32)
+    X_test = np.column_stack([X_te_24, test_ngram_probs]).astype(np.float32)
+
+    print("\n[*] Stage 2: Training Hybrid Gradient Boosted Decision Forest (25 features)...")
     clf = HistGradientBoostingClassifier(
         max_iter=220,
         learning_rate=0.08,
@@ -975,7 +1067,7 @@ def main():
     acc = accuracy_score(y_test, preds)
 
     print("\n" + "=" * 65)
-    print("                 AI MODEL EVALUATION REPORT                 ")
+    print("             HYBRID AI MODEL EVALUATION REPORT              ")
     print("=" * 65)
     print(f"Overall Accuracy:  {acc * 100:.2f}%\n")
     print(classification_report(y_test, preds, target_names=["Benign (Safe)", "Ad / Threat"]))
@@ -1021,18 +1113,21 @@ def main():
     print("            LIVE MULTI-THREAT PREDICTION TESTS               ")
     print("=" * 65)
     for sample in test_samples:
-        feat = np.array([extract_features(sample)])
+        ng_p = eval_cngr_single(cngr_bytes, sample)
+        feat = np.array([extract_features(sample) + [ng_p]], dtype=np.float32)
         prob_threat = clf.predict_proba(feat)[0][1]
-        decision = "⛔ BLOCK (THREAT/AD)" if prob_threat >= 0.65 else "✅ PASS (SAFE)"
-        print(f"{sample:<35} ➔ {decision:<24} (Threat Score: {prob_threat*100:.1f}%)")
+        decision = "⛔ BLOCK (THREAT/AD)" if prob_threat >= 0.75 else "✅ PASS (SAFE)"
+        print(f"{sample:<35} ➔ {decision:<24} (Score: {prob_threat*100:5.1f}%, ngram={ng_p*100:4.1f}%)")
 
     # Export model metadata & config
     export_info = {
-        "model_type": "HistGradientBoostingClassifier",
-        "version": "v11_banking_and_zero_fp",
+        "model_type": "HybridCharNgramHistGradientBoostingClassifier",
+        "version": "v12_hybrid_char_ngram",
         "accuracy": round(acc, 4),
         "decision_threshold": 0.75,
         "trained_samples": len(domains),
+        "char_ngram_file": "adblock_char_ngram.bin",
+        "char_ngram_buckets": DEFAULT_BUCKETS,
         "feature_names": FEATURE_NAMES,
         "ad_roots": sorted(AD_ROOTS),
         "sub_ad_tokens": sorted(list(SUB_AD_TOKENS)),

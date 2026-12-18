@@ -1,9 +1,11 @@
 {
-  "model_type": "HistGradientBoostingClassifier",
-  "version": "v11_banking_and_zero_fp",
-  "accuracy": 0.8017,
+  "model_type": "HybridCharNgramHistGradientBoostingClassifier",
+  "version": "v12_hybrid_char_ngram",
+  "accuracy": 0.8905,
   "decision_threshold": 0.75,
-  "trained_samples": 119964,
+  "trained_samples": 119952,
+  "char_ngram_file": "adblock_char_ngram.bin",
+  "char_ngram_buckets": 131072,
   "feature_names": [
     "length",
     "hyphens",
@@ -28,7 +30,8 @@
     "is_free_hosting",
     "is_ddns_tunnel",
     "has_crypto",
-    "sld_entropy"
+    "sld_entropy",
+    "char_ngram_prob"
   ],
   "ad_roots": [
     "adcolony",
@@ -103,7 +106,7 @@
     "smaato",
     "smartadserver",
     "startapp",
-    "syndicat",
+    "syndication",
     "taboola",
     "tapjoy",
     "telemetry",
@@ -149,6 +152,7 @@
     "adapt",
     "adaway",
     "adblock",
+    "adcb",
     "adclear",
     "add",
     "addition",
@@ -171,6 +175,7 @@
     "adtidy",
     "adult",
     "advance",
+    "advanzia",
     "advcash",
     "adventure",
     "advice",
@@ -379,5 +384,5 @@
     ".xyz",
     ".zip"
   ],
-  "created_at": "2026-12-18 06:54:30Z"
+  "created_at": "2026-12-18 08:02:18Z"
 }

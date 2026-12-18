@@ -47,13 +47,19 @@ BENIGN_SUB_PREFIXES = {
     "www", "mail", "api", "support", "portal", "docs", "cdn", "static",
     "auth", "login", "pay", "help", "app", "dev", "cloud", "s3", "media",
     "img", "assets", "download", "upload", "news", "blog", "forum", "shop",
-    "store", "m", "en", "vi", "my", "web", "direct", "secure", "account"
+    "store", "m", "en", "vi", "my", "web", "direct", "secure", "account",
+    # v9: common legitimate service/app/dev subdomains
+    "raw", "quotes", "adblock", "dht", "git", "repo", "wiki", "status",
+    "files", "search", "maps", "drive", "photos", "calendar", "chat",
+    "video", "music", "play", "watch", "beta", "ws", "dl", "mirror",
+    "releases", "registry", "console", "dashboard", "sync", "storage",
+    "content", "hub", "code"
 }
 
 AD_ROOTS = [
     # Core Ad / Tracker / Analytics roots
     "adservice", "adserver", "pagead", "doubleclick", "syndicat", "telemetry",
-    "adnxs", "pixel", "pxl", "track", "trck", "analytic", "metric", "banner",
+    "adnxs", "pxl", "tracking", "trck", "analytic", "metric", "banner",
     "popunder", "popup", "affiliat", "adzerk", "outbrain", "taboola", "criteo",
     "adjust", "appsflyer", "kochava", "singular", "clevertap", "mixpanel",
     "hotjar", "amplitude", "scorecardresearch", "moatads",
@@ -74,9 +80,9 @@ AD_ROOTS = [
 # Subdomain-only exact ad/telemetry tokens (never matched on SLD to avoid FPs)
 SUB_AD_TOKENS = {
     "ad", "ads", "adn", "adq", "adx", "dsp", "ssp", "rtb", "trk", "trck",
-    "pxl", "hb", "events", "event", "log", "logging", "observe", "aria", "sdkapi",
-    "sdkopmetrics", "beacon", "telemetry", "metrics", "analytics",
-    "mediation", "mediate", "mtg",
+    "track", "tracking", "pixel", "pxl", "hb", "events", "event", "log",
+    "logging", "observe", "aria", "sdkapi", "sdkopmetrics", "beacon",
+    "telemetry", "metrics", "analytics", "mediation", "mediate", "mtg",
 }
 
 # High-Risk & Most Abused TLDs (Spamhaus Top 10 + Global Abuse Feeds)
@@ -733,21 +739,66 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
     except Exception as e:
         print(f"    [!] Cisco Umbrella fetch notice: {e}")
 
-    # 4. Essential Vietnamese portals & core global infrastructure
+    # 4. Essential Vietnamese portals, core global infrastructure & FP regression anchors
     vn_essential = [
         "vietcombank.com.vn", "portal.vietcombank.com.vn", "techcombank.com.vn",
         "vpbank.com.vn", "mbbank.com.vn", "bidv.com.vn", "agribank.com.vn",
         "vnexpress.net", "dantri.com.vn", "tuoitre.vn", "thanhnien.vn",
         "shopee.vn", "api.shopee.vn", "zalo.me", "chinhphu.vn", "mof.gov.vn",
         "baochinhphu.vn", "tikicdn.com", "tiki.vn", "support.apple.com",
-        "docs.github.com", "cdn.jsdelivr.net", "s3.amazon.com", "accounts.google.com"
+        "docs.github.com", "cdn.jsdelivr.net", "s3.amazon.com", "accounts.google.com",
+        "raw.githubusercontent.com", "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com", "adblock.turtlecute.org",
+        "quotes.tradingview.com", "dht.transmissionbt.com", "in-atlas.nr.mi.com",
+        "www.pixelbb.com", "pixeldrain.com", "tracker.opentrackr.org",
+        "tracker.torrent.eu.org", "tracker.dler.org",
     ]
 
-    # Combine: 30% Tranco (apex) + 70% Cisco (subdomains) + Essential
-    tranco_count = int(max_samples * 0.3)
-    cisco_count = max_samples - tranco_count
-    
-    benign_domains = tranco_domains[:tranco_count] + cisco_domains[:cisco_count] + vn_essential
+    # 5. Synthesize diverse realistic benign subdomains (non-prefix & multi-level)
+    # Prevents GBDT from learning a false shortcut: (length >= 20 && sub_benign_hits == 0) => Threat
+    realistic_non_prefix_subs = [
+        "charts", "patches", "feed", "catalog", "profile", "checkout", "orders",
+        "booking", "tickets", "schedule", "weather", "sports", "finance", "movies",
+        "books", "games", "recipes", "travel", "jobs", "careers", "community",
+        "discuss", "ideas", "feedback", "roadmap", "changelog", "nightly", "canary",
+        "preview", "classic", "studio", "labs", "research", "learn", "academy",
+        "course", "check", "edge", "origin", "gateway", "node", "cluster", "mesh",
+        "atlas", "in-atlas", "us-east", "eu-west", "ap-south", "sg-edge", "vn-edge",
+        "images", "thumbs", "avatars", "emojis", "stickers", "fonts", "themes",
+        "plugins", "addons", "extensions", "packages", "artifacts", "builds",
+        "archive", "history", "export", "import", "stream", "socket", "push",
+        "notify", "inbox", "messages", "rooms", "channels", "groups", "friends",
+        "board", "issues", "pulls", "commits", "branches", "tags",
+        "tracker", "announce", "peers", "seed", "relay", "bridge", "tunnel",
+    ]
+    regional_second_level = ["nr", "sg", "us", "eu", "ap", "in", "jp", "edge", "prod", "v1", "v2"]
+    synth_benign_subs = []
+    if tranco_domains:
+        rng_b = random.Random(1337)
+        synth_benign_target = int(max_samples * 0.20)
+        for _ in range(synth_benign_target):
+            apex = rng_b.choice(tranco_domains)
+            sub1 = rng_b.choice(realistic_non_prefix_subs)
+            if rng_b.random() < 0.25:
+                sub2 = rng_b.choice(regional_second_level)
+                cand = f"{sub1}.{sub2}.{apex}"
+            else:
+                cand = f"{sub1}.{apex}"
+            if cand not in known_ads_and_threats:
+                synth_benign_subs.append(cand)
+        print(f"    ✓ Synthesized {len(synth_benign_subs):,} realistic non-prefix benign subdomains (anti-lexical-bias).")
+
+    # Combine: 25% Tranco (apex) + 55% Cisco (subdomains) + 20% Synthetic non-prefix benign subs + Essential
+    tranco_count = int(max_samples * 0.25)
+    synth_b_count = min(len(synth_benign_subs), int(max_samples * 0.20))
+    cisco_count = max_samples - tranco_count - synth_b_count
+
+    benign_domains = (
+        tranco_domains[:tranco_count]
+        + cisco_domains[:cisco_count]
+        + synth_benign_subs[:synth_b_count]
+        + vn_essential
+    )
     random.seed(42)
     random.shuffle(benign_domains)
     benign_domains = benign_domains[:max_samples]
@@ -876,9 +927,9 @@ def main():
     # Export model metadata & config
     export_info = {
         "model_type": "HistGradientBoostingClassifier",
-        "version": "v5_mobile_ads_and_threats",
+        "version": "v9_zero_fp_subdomains",
         "accuracy": round(acc, 4),
-        "decision_threshold": 0.70,
+        "decision_threshold": 0.75,
         "trained_samples": len(domains),
         "feature_names": FEATURE_NAMES,
         "ad_roots": sorted(AD_ROOTS),

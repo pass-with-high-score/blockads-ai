@@ -53,7 +53,7 @@ BENIGN_SUB_PREFIXES = {
     "files", "search", "maps", "drive", "photos", "calendar", "chat",
     "video", "music", "play", "watch", "beta", "ws", "dl", "mirror",
     "releases", "registry", "console", "dashboard", "sync", "storage",
-    "content", "hub", "code"
+    "content", "hub", "code", "ime", "mirrors", "grs"
 }
 
 AD_ROOTS = [
@@ -86,15 +86,17 @@ SUB_AD_TOKENS = {
 }
 
 # High-Risk & Most Abused TLDs (Spamhaus Top 10 + Global Abuse Feeds)
+# Note: National/regional ccTLDs (.cn, .asia) are excluded in v10 to avoid
+# mass false positives on legitimate regional infrastructure (e.g. Huawei HMS, Tsinghua, 360).
 SPAMHAUS_TOP_ABUSED_TLDS = {
-    ".work", ".fit", ".surf", ".review", ".asia",
-    ".tokyo", ".cn", ".monster", ".info", ".xn--czru2d"  # .机构 (xn--czru2d)
+    ".work", ".fit", ".surf", ".review",
+    ".tokyo", ".monster", ".info", ".xn--czru2d"  # .机构 (xn--czru2d)
 }
 
 SUSPICIOUS_TLDS = {
-    # Spamhaus Top 10 Most Abused
-    ".work", ".fit", ".surf", ".review", ".asia",
-    ".tokyo", ".cn", ".monster", ".info", ".xn--czru2d",
+    # Spamhaus High-Abuse gTLDs
+    ".work", ".fit", ".surf", ".review",
+    ".tokyo", ".monster", ".info", ".xn--czru2d",
     # Notorious High Abuse / Phishing / Malware TLDs
     ".xyz", ".top", ".click", ".link", ".loan", ".buzz",
     ".gq", ".cf", ".ga", ".ml", ".tk", ".men", ".stream", ".date",
@@ -258,7 +260,8 @@ def split_domain_parts(domain: str) -> tuple[list[str], str, str]:
     return subdomains, sld, tld
 
 BENIGN_AD_WORDS = {
-    "adblock", "adguard", "admin", "address", "adult", "advice", "adventure", "admission",
+    "adaway", "adblock", "adclear", "adfree", "adguard", "adrules", "adskip",
+    "admin", "address", "adult", "advice", "adventure", "admission",
     "advance", "adopt", "admit", "adobe", "add", "addition", "adapt",
     "adjacent", "adjuster", "adequate", "admire", "advocate"
 }
@@ -752,6 +755,10 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         "quotes.tradingview.com", "dht.transmissionbt.com", "in-atlas.nr.mi.com",
         "www.pixelbb.com", "pixeldrain.com", "tracker.opentrackr.org",
         "tracker.torrent.eu.org", "tracker.dler.org",
+        "ublockorigin.pages.dev", "ublockorigin.github.io",
+        "adrules.5iclub.us.kg", "adrules.sspai.net.cn",
+        "grs.dbankcloud.cn", "ime.oceancloudapi.com",
+        "mirrors.tuna.tsinghua.edu.cn", "stackexchange.com", "stackoverflow.com",
     ]
 
     # 5. Synthesize diverse realistic benign subdomains (non-prefix & multi-level)
@@ -770,12 +777,13 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         "notify", "inbox", "messages", "rooms", "channels", "groups", "friends",
         "board", "issues", "pulls", "commits", "branches", "tags",
         "tracker", "announce", "peers", "seed", "relay", "bridge", "tunnel",
+        "ime", "grs", "mirrors", "msch", "smvconf", "dl",
     ]
-    regional_second_level = ["nr", "sg", "us", "eu", "ap", "in", "jp", "edge", "prod", "v1", "v2"]
+    regional_second_level = ["nr", "sg", "us", "eu", "ap", "in", "jp", "edge", "prod", "v1", "v2", "f"]
     synth_benign_subs = []
     if tranco_domains:
         rng_b = random.Random(1337)
-        synth_benign_target = int(max_samples * 0.20)
+        synth_benign_target = int(max_samples * 0.16)
         for _ in range(synth_benign_target):
             apex = rng_b.choice(tranco_domains)
             sub1 = rng_b.choice(realistic_non_prefix_subs)
@@ -788,15 +796,73 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
                 synth_benign_subs.append(cand)
         print(f"    ✓ Synthesized {len(synth_benign_subs):,} realistic non-prefix benign subdomains (anti-lexical-bias).")
 
-    # Combine: 25% Tranco (apex) + 55% Cisco (subdomains) + 20% Synthetic non-prefix benign subs + Essential
+    # 6. Synthesize benign Free Hosting domains (e.g. <project>.github.io, <project>.pages.dev)
+    # Teaches GBDT that free hosting alone is NOT malicious unless combined with brand/phishing signals.
+    synth_benign_fhd = []
+    if tranco_domains:
+        rng_fhd = random.Random(2026)
+        fhd_target = int(max_samples * 0.04)
+        for _ in range(fhd_target * 2):
+            if len(synth_benign_fhd) >= fhd_target:
+                break
+            apex = rng_fhd.choice(tranco_domains)
+            _, proj, _ = split_domain_parts(apex)
+            if not proj or len(proj) < 3:
+                continue
+            if any(b in proj for b in BRAND_NAMES) or any(p in proj for p in PHISHING_KEYWORDS):
+                continue
+            fhd = rng_fhd.choice(FREE_HOSTING_SUFFIXES)
+            cand = f"{proj}.{fhd}"
+            if cand not in known_ads_and_threats:
+                synth_benign_fhd.append(cand)
+        print(f"    ✓ Synthesized {len(synth_benign_fhd):,} benign free-hosting project domains (anti-FHD-FP).")
+
+    # 7. Synthesize benign long-SLD domains (12-20 chars, e.g. stackexchange.com, ime.oceancloudapi.com)
+    # Prevents GBDT from flagging clean compound English/tech SLDs purely by sld_length.
+    long_sld_words = [
+        "stack", "exchange", "overflow", "ocean", "cloud", "api", "open", "source",
+        "developer", "project", "network", "system", "studio", "digital", "global",
+        "science", "research", "library", "academy", "software", "platform", "service",
+        "weather", "finance", "trading", "market", "community", "knowledge", "archive",
+        "storage", "compute", "engine", "vision", "mobile", "browser", "reader",
+        "player", "editor", "builder", "manager", "helper", "finder", "viewer",
+        "center", "planet", "stream", "matrix", "mirror", "bridge", "portal",
+    ]
+    long_sld_tlds = [".com", ".org", ".net", ".io", ".dev", ".cn", ".co.uk", ".de", ".jp"]
+    synth_long_sld = []
+    rng_ls = random.Random(4242)
+    long_sld_target = int(max_samples * 0.05)
+    for _ in range(long_sld_target * 2):
+        if len(synth_long_sld) >= long_sld_target:
+            break
+        n_parts = 2 if rng_ls.random() < 0.75 else 3
+        chosen = rng_ls.sample(long_sld_words, n_parts)
+        sld_cand = "".join(chosen)
+        if not (11 <= len(sld_cand) <= 20):
+            continue
+        tld_cand = rng_ls.choice(long_sld_tlds)
+        if rng_ls.random() < 0.45:
+            sub = rng_ls.choice(realistic_non_prefix_subs)
+            cand = f"{sub}.{sld_cand}{tld_cand}"
+        else:
+            cand = f"{sld_cand}{tld_cand}"
+        if cand not in known_ads_and_threats:
+            synth_long_sld.append(cand)
+    print(f"    ✓ Synthesized {len(synth_long_sld):,} benign long-SLD domains (anti-long-SLD-FP).")
+
+    # Combine: 25% Tranco (apex) + 50% Cisco (subdomains) + 16% Non-prefix subs + 4% Benign FHD + 5% Long-SLD + Essential
     tranco_count = int(max_samples * 0.25)
-    synth_b_count = min(len(synth_benign_subs), int(max_samples * 0.20))
-    cisco_count = max_samples - tranco_count - synth_b_count
+    synth_b_count = min(len(synth_benign_subs), int(max_samples * 0.16))
+    synth_fhd_count = min(len(synth_benign_fhd), int(max_samples * 0.04))
+    synth_ls_count = min(len(synth_long_sld), int(max_samples * 0.05))
+    cisco_count = max_samples - tranco_count - synth_b_count - synth_fhd_count - synth_ls_count
 
     benign_domains = (
         tranco_domains[:tranco_count]
         + cisco_domains[:cisco_count]
         + synth_benign_subs[:synth_b_count]
+        + synth_benign_fhd[:synth_fhd_count]
+        + synth_long_sld[:synth_ls_count]
         + vn_essential
     )
     random.seed(42)
@@ -927,7 +993,7 @@ def main():
     # Export model metadata & config
     export_info = {
         "model_type": "HistGradientBoostingClassifier",
-        "version": "v9_zero_fp_subdomains",
+        "version": "v10_zero_fp_global",
         "accuracy": round(acc, 4),
         "decision_threshold": 0.75,
         "trained_samples": len(domains),

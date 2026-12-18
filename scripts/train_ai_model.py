@@ -78,9 +78,10 @@ AD_ROOTS = [
 ]
 
 # Subdomain-only exact ad/telemetry tokens (never matched on SLD to avoid FPs)
+# Note: "hb" removed in v11 because many banks use hb.* for Home Banking.
 SUB_AD_TOKENS = {
     "ad", "ads", "adn", "adq", "adx", "dsp", "ssp", "rtb", "trk", "trck",
-    "track", "tracking", "pixel", "pxl", "hb", "events", "event", "log",
+    "track", "tracking", "pixel", "pxl", "events", "event", "log",
     "logging", "observe", "aria", "sdkapi", "sdkopmetrics", "beacon",
     "telemetry", "metrics", "analytics", "mediation", "mediate", "mtg",
 }
@@ -260,7 +261,8 @@ def split_domain_parts(domain: str) -> tuple[list[str], str, str]:
     return subdomains, sld, tld
 
 BENIGN_AD_WORDS = {
-    "adaway", "adblock", "adclear", "adfree", "adguard", "adrules", "adskip",
+    "adaway", "adblock", "adclear", "adelaide", "adelfi", "adfree", "adguard",
+    "adrules", "adskip", "adtidy", "advcash", "adyen",
     "admin", "address", "adult", "advice", "adventure", "admission",
     "advance", "adopt", "admit", "adobe", "add", "addition", "adapt",
     "adjacent", "adjuster", "adequate", "admire", "advocate"
@@ -850,12 +852,45 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
             synth_long_sld.append(cand)
     print(f"    ✓ Synthesized {len(synth_long_sld):,} benign long-SLD domains (anti-long-SLD-FP).")
 
-    # Combine: 25% Tranco (apex) + 50% Cisco (subdomains) + 16% Non-prefix subs + 4% Benign FHD + 5% Long-SLD + Essential
-    tranco_count = int(max_samples * 0.25)
-    synth_b_count = min(len(synth_benign_subs), int(max_samples * 0.16))
+    # 4B. Fetch AdGuard HttpsExclusions (Global Banks, Sensitive Services & Compatibility Issues)
+    # Teaches GBDT legitimate financial/banking/sensitive domain patterns to prevent banking FPs.
+    print(f"[*] Downloading global banking & sensitive domains (AdGuard HttpsExclusions)...")
+    banking_benign = []
+    seen_banking = set()
+    ip_re = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+    excl_base = "https://raw.githubusercontent.com/AdguardTeam/HttpsExclusions/master/exclusions/"
+    for excl_file in ("banks.txt", "sensitive.txt", "issues.txt"):
+        try:
+            req = urllib.request.Request(excl_base + excl_file, headers={"User-Agent": "BlockAds-AI-Trainer/1.0"})
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                for line in resp.read().decode("utf-8", errors="ignore").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith(("//", "#")) or "$" in line:
+                        continue
+                    d = line.lstrip("*.!").lower()
+                    if (
+                        "." in d
+                        and len(d) > 3
+                        and "*" not in d
+                        and "/" not in d
+                        and " " not in d
+                        and not ip_re.match(d)
+                        and d not in known_ads_and_threats
+                        and d not in seen_banking
+                    ):
+                        seen_banking.add(d)
+                        banking_benign.append(d)
+        except Exception as e:
+            print(f"    [!] HttpsExclusions ({excl_file}) notice: {e}")
+    print(f"    ✓ Loaded {len(banking_benign):,} verified banking & sensitive benign domains.")
+
+    # Combine: 24% Tranco + 45% Cisco + 15% Non-prefix subs + 4% Benign FHD + 5% Long-SLD + ~7% Banking/Sensitive + Essential
+    tranco_count = int(max_samples * 0.24)
+    synth_b_count = min(len(synth_benign_subs), int(max_samples * 0.15))
     synth_fhd_count = min(len(synth_benign_fhd), int(max_samples * 0.04))
     synth_ls_count = min(len(synth_long_sld), int(max_samples * 0.05))
-    cisco_count = max_samples - tranco_count - synth_b_count - synth_fhd_count - synth_ls_count
+    bank_count = min(len(banking_benign), int(max_samples * 0.08))
+    cisco_count = max(0, max_samples - tranco_count - synth_b_count - synth_fhd_count - synth_ls_count - bank_count - len(vn_essential))
 
     benign_domains = (
         tranco_domains[:tranco_count]
@@ -863,6 +898,7 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         + synth_benign_subs[:synth_b_count]
         + synth_benign_fhd[:synth_fhd_count]
         + synth_long_sld[:synth_ls_count]
+        + banking_benign[:bank_count]
         + vn_essential
     )
     random.seed(42)
@@ -993,7 +1029,7 @@ def main():
     # Export model metadata & config
     export_info = {
         "model_type": "HistGradientBoostingClassifier",
-        "version": "v10_zero_fp_global",
+        "version": "v11_banking_and_zero_fp",
         "accuracy": round(acc, 4),
         "decision_threshold": 0.75,
         "trained_samples": len(domains),

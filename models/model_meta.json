@@ -1,9 +1,9 @@
 {
   "model_type": "HistGradientBoostingClassifier",
-  "version": "v10_zero_fp_global",
-  "accuracy": 0.8004,
+  "version": "v11_banking_and_zero_fp",
+  "accuracy": 0.8017,
   "decision_threshold": 0.75,
-  "trained_samples": 119958,
+  "trained_samples": 119964,
   "feature_names": [
     "length",
     "hyphens",
@@ -126,7 +126,6 @@
     "dsp",
     "event",
     "events",
-    "hb",
     "log",
     "logging",
     "mediate",
@@ -154,6 +153,8 @@
     "add",
     "addition",
     "address",
+    "adelaide",
+    "adelfi",
     "adequate",
     "adfree",
     "adguard",
@@ -167,11 +168,14 @@
     "adopt",
     "adrules",
     "adskip",
+    "adtidy",
     "adult",
     "advance",
+    "advcash",
     "adventure",
     "advice",
-    "advocate"
+    "advocate",
+    "adyen"
   ],
   "benign_ads_suffixes": [
     "loads",
@@ -375,5 +379,5 @@
     ".xyz",
     ".zip"
   ],
-  "created_at": "2026-12-18 05:55:19Z"
+  "created_at": "2026-12-18 06:54:30Z"
 }

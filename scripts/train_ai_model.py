@@ -53,7 +53,7 @@ BENIGN_SUB_PREFIXES = {
     "files", "search", "maps", "drive", "photos", "calendar", "chat",
     "video", "music", "play", "watch", "beta", "ws", "dl", "mirror",
     "releases", "registry", "console", "dashboard", "sync", "storage",
-    "content", "hub", "code", "ime", "mirrors", "grs"
+    "content", "hub", "code", "ime", "mirrors", "grs", "blockads"
 }
 
 AD_ROOTS = [
@@ -86,25 +86,18 @@ SUB_AD_TOKENS = {
     "telemetry", "metrics", "analytics", "mediation", "mediate", "mtg",
 }
 
-# High-Risk & Most Abused TLDs (Spamhaus Top 10 + Global Abuse Feeds)
-# Note: National/regional ccTLDs (.cn, .asia) are excluded in v10 to avoid
-# mass false positives on legitimate regional infrastructure (e.g. Huawei HMS, Tsinghua, 360).
+# High-Risk & Most Abused TLDs (trimmed in v13 to extreme free/phishing/DGA TLDs only;
+# commercial & newer gTLDs like .site, .online, .live, .info, .link, .trade, .top are
+# evaluated softly by Stage 1 Char N-gram rather than hard-flagged).
 SPAMHAUS_TOP_ABUSED_TLDS = {
-    ".work", ".fit", ".surf", ".review",
-    ".tokyo", ".monster", ".info", ".xn--czru2d"  # .机构 (xn--czru2d)
+    ".monster", ".xn--czru2d"  # .机构 (xn--czru2d)
 }
 
 SUSPICIOUS_TLDS = {
-    # Spamhaus High-Abuse gTLDs
-    ".work", ".fit", ".surf", ".review",
-    ".tokyo", ".monster", ".info", ".xn--czru2d",
-    # Notorious High Abuse / Phishing / Malware TLDs
-    ".xyz", ".top", ".click", ".link", ".loan", ".buzz",
-    ".gq", ".cf", ".ga", ".ml", ".tk", ".men", ".stream", ".date",
-    ".zip", ".mov", ".cam", ".site", ".live", ".online",
-    ".icu", ".cyou", ".party", ".trade", ".racing", ".win", ".bid",
-    ".vip", ".uno", ".rest", ".sbs", ".cfd", ".quest", ".beauty",
-    ".hair", ".skin", ".mom", ".bar", ".degree", ".best", ".casa"
+    ".tk", ".ml", ".ga", ".cf", ".gq",
+    ".zip", ".mov", ".icu", ".cyou", ".cfd", ".sbs",
+    ".click", ".loan", ".buzz", ".bid", ".racing",
+    ".party", ".date", ".men", ".monster", ".xn--czru2d",
 }
 
 # Threat & Phishing Detection Targets
@@ -278,6 +271,7 @@ BENIGN_ADS_SUFFIXES = (
 )
 
 BENIGN_ADS_WORDS = {
+    "antiads", "blockads", "killads", "noads", "skipads", "stopads",
     "broads", "dryads", "farads", "kneads", "monads", "gonads",
     "nomads", "salads", "ballads", "squads", "triads", "myriads",
     "threads", "spreads", "treads", "breads", "dreads", "pleads",
@@ -361,12 +355,21 @@ def extract_features(domain: str) -> list[float]:
         if check_typosquatting(sld) > 0.0 or check_typosquatting(norm_sld) > 0.0:
             has_brand_combo = 1.0
         else:
-            # B. Check Combosquatting & Homoglyphs
+            # B. Check Combosquatting & Homoglyphs on token boundaries (avoid substring FPs like rappler/pineapple -> apple)
+            tok_set = set(tokens)
+            norm_tok_set = set(norm_tokens)
+            has_sld_phish = any(pk in sld or pk in norm_sld for pk in PHISHING_KEYWORDS)
             for b in BRAND_NAMES:
-                if b in domain and sld != b:
+                if b in tok_set and sld != b:
                     has_brand_combo = 1.0
                     break
-                if b in norm_domain and (sld != b or is_idn_spoof > 0.0):
+                if b in norm_tok_set and (sld != b or is_idn_spoof > 0.0):
+                    has_brand_combo = 1.0
+                    break
+                if is_idn_spoof > 0.0 and b in norm_domain:
+                    has_brand_combo = 1.0
+                    break
+                if has_sld_phish and (b in sld or b in norm_sld) and sld != b:
                     has_brand_combo = 1.0
                     break
             
@@ -773,6 +776,7 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         "adrules.5iclub.us.kg", "adrules.sspai.net.cn",
         "grs.dbankcloud.cn", "ime.oceancloudapi.com",
         "mirrors.tuna.tsinghua.edu.cn", "stackexchange.com", "stackoverflow.com",
+        "blockads.pwhs.app", "pwhs.app",
     ]
 
     # 5. Synthesize diverse realistic benign subdomains (non-prefix & multi-level)
@@ -792,7 +796,7 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         "board", "issues", "pulls", "commits", "branches", "tags",
         "tracker", "announce", "peers", "seed", "relay", "bridge", "tunnel",
         "ime", "grs", "mirrors", "msch", "smvconf", "dl",
-        "adblock", "adguard", "adrules", "adaway", "ublock", "ublockorigin",
+        "adblock", "adguard", "adrules", "adaway", "blockads", "ublock", "ublockorigin",
     ]
     regional_second_level = ["nr", "sg", "us", "eu", "ap", "in", "jp", "edge", "prod", "v1", "v2", "f"]
     synth_benign_subs = []
@@ -800,7 +804,7 @@ def fetch_sample_dataset(max_samples: int = 25000, db_url: str = None) -> tuple[
         rng_b = random.Random(1337)
         # Dedicated balanced examples for universal privacy/adblock tool prefixes so Stage 1 Char N-gram
         # does not get poisoned by anti-adblock/fake-adblock domains in public blocklists.
-        privacy_tool_subs = ["adblock", "adguard", "adrules", "adaway", "ublock", "ublockorigin"]
+        privacy_tool_subs = ["adblock", "adguard", "adrules", "adaway", "blockads", "ublock", "ublockorigin"]
         for _ in range(600):
             apex = rng_b.choice(tranco_domains)
             sub1 = rng_b.choice(privacy_tool_subs)
@@ -1010,14 +1014,19 @@ def main():
     from export_char_ngram import (
         DEFAULT_BUCKETS,
         build_char_ngram_matrix,
+        dampen_tld_weights,
         save_cngr_v1,
         eval_cngr_single,
     )
 
-    print(f"\n[*] Stage 1: Training 5-fold OOF Char N-gram model on REAL domains only ({DEFAULT_BUCKETS:,} FNV-1a buckets)...")
+    print(f"\n[*] Stage 1: Training 5-fold OOF Char N-gram model on REAL domains only ({DEFAULT_BUCKETS:,} FNV-1a buckets, TLD dampen=0.35x)...")
     t_ng = time.time()
     X_ng_tr = build_char_ngram_matrix(d_train, DEFAULT_BUCKETS)
     X_ng_te = build_char_ngram_matrix(d_test, DEFAULT_BUCKETS)
+
+    # Collect all TLDs appearing >= 3 times in training domains for soft TLD weight dampening
+    tld_counter = Counter(d.rsplit(".", 1)[-1].lower() for d in d_train if "." in d)
+    common_tlds = {t for t, c in tld_counter.items() if c >= 3}
 
     oof_ngram_probs = np.zeros(len(d_train), dtype=np.float32)
     skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
@@ -1025,8 +1034,8 @@ def main():
         real_tr_i = tr_i[synth_train[tr_i] == 0]
         lr_fold = LogisticRegression(C=3.0, max_iter=300, solver="lbfgs")
         lr_fold.fit(X_ng_tr[real_tr_i], y_train[real_tr_i])
-        # Simulate exact int8 quantization during OOF so GBDT matches on-device inference
-        w_f = lr_fold.coef_[0].astype(np.float32)
+        # Simulate exact TLD dampening + int8 quantization during OOF so GBDT matches on-device inference
+        w_f = dampen_tld_weights(lr_fold.coef_[0].astype(np.float32), common_tlds, factor=0.35, n_buckets=DEFAULT_BUCKETS)
         b_f = float(lr_fold.intercept_[0])
         sc_f = float(np.max(np.abs(w_f))) / 127.0
         w_fq = np.clip(np.round(w_f / sc_f), -127, 127).astype(np.int8).astype(np.float32) * sc_f
@@ -1035,12 +1044,13 @@ def main():
     real_mask_tr = (synth_train == 0)
     print(f"    ✓ 5-fold OOF Char N-gram accuracy (real domains): {accuracy_score(y_train[real_mask_tr], oof_ngram_probs[real_mask_tr] >= 0.5)*100:.2f}% ({time.time()-t_ng:.1f}s)")
 
-    # Fit final Char N-gram on REAL training split only & export CNGR v1 (128 KB)
+    # Fit final Char N-gram on REAL training split only, dampen TLD buckets, & export CNGR v1 (128 KB)
     real_idx_full = np.where(real_mask_tr)[0]
     lr_full = LogisticRegression(C=3.0, max_iter=300, solver="lbfgs")
     lr_full.fit(X_ng_tr[real_idx_full], y_train[real_idx_full])
+    w_full_damped = dampen_tld_weights(lr_full.coef_[0].astype(np.float32), common_tlds, factor=0.35, n_buckets=DEFAULT_BUCKETS)
     cngr_path = os.path.join(args.output_dir, "adblock_char_ngram.bin")
-    w_q, scale_q = save_cngr_v1(cngr_path, lr_full.coef_[0].astype(np.float32), float(lr_full.intercept_[0]))
+    w_q, scale_q = save_cngr_v1(cngr_path, w_full_damped, float(lr_full.intercept_[0]))
     with open(cngr_path, "rb") as f:
         cngr_bytes = f.read()
     w_deq = w_q.astype(np.float32) * scale_q
@@ -1122,7 +1132,7 @@ def main():
     # Export model metadata & config
     export_info = {
         "model_type": "HybridCharNgramHistGradientBoostingClassifier",
-        "version": "v12_hybrid_char_ngram",
+        "version": "v13_hybrid_zero_fp",
         "accuracy": round(acc, 4),
         "decision_threshold": 0.75,
         "trained_samples": len(domains),

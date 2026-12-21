@@ -107,6 +107,32 @@ def build_char_ngram_matrix(domains: list[str], n_buckets: int = DEFAULT_BUCKETS
     )
 
 
+def dampen_tld_weights(
+    weights_fp32: np.ndarray,
+    tlds: set[str],
+    factor: float = 0.35,
+    n_buckets: int = DEFAULT_BUCKETS,
+) -> np.ndarray:
+    """
+    Dampens learned weights for TLD-tagged buckets (TLD:<tld> and TLD:TOK:<tld>)
+    so legitimate domains on newer gTLDs (.trade, .site, .top, .app, .st) are not
+    over-penalized solely by their TLD, while keeping CNGR v1 inference 100% unchanged
+    on Android/Go clients.
+    """
+    w = weights_fp32.copy()
+    mask = n_buckets - 1
+    touched: set[int] = set()
+    for tld in tlds:
+        if not tld:
+            continue
+        for key in (f"TLD:{tld}", f"TLD:TOK:{tld}"):
+            idx = fnv1a_32(key) & mask
+            if idx not in touched:
+                touched.add(idx)
+                w[idx] *= factor
+    return w
+
+
 def save_cngr_v1(out_path: str, weights_fp32: np.ndarray, bias: float) -> tuple[np.ndarray, float]:
     n_buckets = int(weights_fp32.shape[0])
     assert n_buckets > 0 and (n_buckets & (n_buckets - 1)) == 0, "n_buckets must be power of 2"
